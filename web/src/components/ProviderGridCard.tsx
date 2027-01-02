@@ -17,6 +17,7 @@ import {ArrowDown, ArrowUp, CircleX, Copy, GripVertical, LogIn, Pencil, Radar, T
 import i18next from "i18next";
 
 import * as ProviderBackend from "@/backend/ProviderBackend";
+import type {ProviderConnectivity} from "@/backend/ProviderBackend";
 import * as Setting from "@/Setting";
 
 import {ProviderIcon} from "@/components/ProviderIcon";
@@ -87,6 +88,8 @@ export function ProviderGridCard({
   onDuplicate,
   hasDraft,
   canCheckAddress = false,
+  connectivity,
+  onConnectivity,
   order,
   reorder,
 }: {
@@ -102,6 +105,8 @@ export function ProviderGridCard({
   onDuplicate: () => void;
   hasDraft: boolean;
   canCheckAddress?: boolean;
+  connectivity?: ProviderConnectivity;
+  onConnectivity?: (result: ProviderConnectivity) => void;
   order?: {up: boolean; down: boolean; move: (step: number) => void};
   reorder?: {
     active: boolean;
@@ -113,6 +118,8 @@ export function ProviderGridCard({
   };
 }) {
   const [checking, setChecking] = useState(false);
+  const [localConnectivity, setLocalConnectivity] = useState<ProviderConnectivity | undefined>(undefined);
+  const effectiveConnectivity = connectivity ?? localConnectivity;
   const duplicateButton = (
     <Button
       type="button"
@@ -132,12 +139,16 @@ export function ProviderGridCard({
       const res = await ProviderBackend.checkProviderConnectivity(id);
       if (res.status !== "ok") {
         Setting.showMessage("error", res.msg || i18next.t("provider:Address check failed"));
-      } else if (res.data.reachable) {
-        Setting.showMessage("success", i18next.t("provider:Address reachable")
-          .replace("{status}", String(res.data.statusCode))
-          .replace("{ms}", String(res.data.latencyMs)));
       } else {
-        Setting.showMessage("error", `${i18next.t("provider:Address unreachable")}: ${res.data.message ?? ""}`);
+        setLocalConnectivity(res.data);
+        onConnectivity?.(res.data);
+        if (res.data.reachable) {
+          Setting.showMessage("success", i18next.t("provider:Address reachable")
+            .replace("{status}", String(res.data.statusCode))
+            .replace("{ms}", String(res.data.latencyMs)));
+        } else {
+          Setting.showMessage("error", `${i18next.t("provider:Address unreachable")}: ${res.data.message ?? ""}`);
+        }
       }
     } catch (err) {
       Setting.showMessage("error", err instanceof Error ? err.message : String(err));
@@ -231,6 +242,33 @@ export function ProviderGridCard({
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={protocol === "anthropic" ? "info" : "success"}>{protocol}</Badge>
+          {effectiveConnectivity ? (
+            <SimpleTooltip
+              title={
+                effectiveConnectivity.reachable
+                  ? i18next.t("provider:Address reachable")
+                    .replace("{status}", String(effectiveConnectivity.statusCode))
+                    .replace("{ms}", String(effectiveConnectivity.latencyMs))
+                  : `${i18next.t("provider:Address unreachable")}${effectiveConnectivity.message ? `: ${effectiveConnectivity.message}` : ""}`
+              }
+            >
+              <Badge
+                variant={
+                  !effectiveConnectivity.reachable
+                    ? "destructive"
+                    : effectiveConnectivity.latencyMs < 300
+                      ? "success"
+                      : effectiveConnectivity.latencyMs < 1000
+                        ? "warning"
+                        : "destructive"
+                }
+              >
+                {effectiveConnectivity.reachable
+                  ? `${effectiveConnectivity.latencyMs} ms`
+                  : i18next.t("provider:Unreachable")}
+              </Badge>
+            </SimpleTooltip>
+          ) : null}
           {usesClientAuth(provider) ? (
             <Badge variant="muted">{i18next.t("provider:Caller's own login")}</Badge>
           ) : null}

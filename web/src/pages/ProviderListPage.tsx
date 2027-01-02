@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ExternalLink,
   FileClock,
+  Gauge,
   Plug,
   Plus,
   RefreshCw,
@@ -29,6 +30,7 @@ import i18next from "i18next";
 
 import * as AgentBackend from "@/backend/AgentBackend";
 import * as ProviderBackend from "@/backend/ProviderBackend";
+import type {ProviderConnectivity} from "@/backend/ProviderBackend";
 import * as Setting from "@/Setting";
 import {ProviderIconField} from "@/components/ProviderIcon";
 import {ProviderGridCard} from "@/components/ProviderGridCard";
@@ -184,6 +186,8 @@ export default function ProviderListPage({account}: {account: Account}) {
   const [refreshingQuotas, setRefreshingQuotas] = React.useState(false);
   const [agents, setAgents] = React.useState<Agent[] | null | undefined>(undefined);
   const [binding, setBinding] = React.useState("");
+  const [connectivityById, setConnectivityById] = React.useState<Record<string, ProviderConnectivity>>({});
+  const [checkingAll, setCheckingAll] = React.useState(false);
   const draftKey = `provider-new:${account.name}`;
   const [draft, setDraft] = React.useState<Draft<ProviderDraft> | null>(() =>
     readDraft<ProviderDraft>(draftKey),
@@ -507,6 +511,46 @@ export default function ProviderListPage({account}: {account: Account}) {
         Setting.showMessage("error", `${i18next.t("provider:Failed to delete")}: ${error}`),
       );
 
+  const checkAllAddresses = async() => {
+    const targets = data.filter(item => item.baseUrl);
+    if (targets.length === 0) {
+      return;
+    }
+    setCheckingAll(true);
+    let reachable = 0;
+    let unreachable = 0;
+    try {
+      await Promise.allSettled(
+        targets.map(async provider => {
+          const id = providerIdOf(provider);
+          try {
+            const res = await ProviderBackend.checkProviderConnectivity(id);
+            if (res.status === "ok" && res.data) {
+              setConnectivityById(prev => ({...prev, [id]: res.data}));
+              if (res.data.reachable) {
+                reachable++;
+              } else {
+                unreachable++;
+              }
+            } else {
+              unreachable++;
+            }
+          } catch {
+            unreachable++;
+          }
+        }),
+      );
+      Setting.showMessage(
+        unreachable === 0 ? "success" : "warning",
+        i18next.t("provider:Batch connectivity summary")
+          .replace("{reachable}", String(reachable))
+          .replace("{unreachable}", String(unreachable)),
+      );
+    } finally {
+      setCheckingAll(false);
+    }
+  };
+
   return (
     <PageContainer>
       <PageHeader
@@ -523,6 +567,12 @@ export default function ProviderListPage({account}: {account: Account}) {
                   <ShieldCheck />
                   {i18next.t("audit:Authenticity")}
                 </Link>
+              </Button>
+            ) : null}
+            {isAdmin && data.some(item => item.baseUrl) ? (
+              <Button variant="outline" onClick={() => void checkAllAddresses()} loading={checkingAll}>
+                <Gauge />
+                {i18next.t("provider:Check all")}
               </Button>
             ) : null}
             {draft === null ? null : (
@@ -627,6 +677,8 @@ export default function ProviderListPage({account}: {account: Account}) {
                 agents={agents}
                 health={health.find(item => item.provider === providerIdOf(provider))}
                 quota={quotas.find(item => item.provider === providerIdOf(provider))}
+                connectivity={connectivityById[providerIdOf(provider)]}
+                onConnectivity={result => setConnectivityById(prev => ({...prev, [providerIdOf(provider)]: result}))}
                 busy={binding !== ""}
                 onEdit={() => navigate(`/providers/${provider.owner}/${provider.name}`)}
                 onDuplicate={() => duplicateProvider(provider)}

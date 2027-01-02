@@ -50,8 +50,15 @@ export function getProvider(owner: string, name: string) {
   return request<Provider>(`/api/get-provider${query({id: itemId(owner, name)})}`);
 }
 
+export interface ProviderConnectivity {
+  reachable: boolean;
+  statusCode: number;
+  latencyMs: number;
+  message?: string;
+}
+
 export function checkProviderConnectivity(id: string) {
-  return request<{reachable: boolean; statusCode: number; latencyMs: number; message?: string}>(
+  return request<ProviderConnectivity>(
     `/api/check-provider-connectivity${query({id})}`, "POST",
   );
 }
