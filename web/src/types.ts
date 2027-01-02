@@ -1656,6 +1656,13 @@ export interface SkillCatalog {
   skills: SkillCatalogItem[];
 }
 
+export interface SkillSourceCheckResult {
+  sourceId: string;
+  sourceName: string;
+  skills?: number;
+  error?: string;
+}
+
 /** Where an untracked skill appears to have come from. */
 export interface SkillMatch {
   sourceId: string;

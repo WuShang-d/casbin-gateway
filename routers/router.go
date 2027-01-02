@@ -168,6 +168,8 @@ func initAPI() {
 	beego.Router("/api/install-skills", &controllers.ApiController{}, "POST:InstallSkills")
 	beego.Router("/api/get-unmanaged-skills", &controllers.ApiController{}, "GET:GetUnmanagedSkills")
 	beego.Router("/api/adopt-skills", &controllers.ApiController{}, "POST:AdoptSkills")
+	beego.Router("/api/check-skill-sources", &controllers.ApiController{}, "POST:CheckSkillSources")
+	beego.Router("/api/update-all-agent-config-skills", &controllers.ApiController{}, "POST:UpdateAllAgentConfigSkills")
 
 	// A vendor's "add this to Gateway" link, whether it was pasted into a page
 	// or clicked outside the browser and routed here by the URL scheme handler.

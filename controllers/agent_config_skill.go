@@ -211,3 +211,52 @@ func (c *ApiController) AdoptSkills() {
 	}
 	c.ResponseOk(result)
 }
+
+// CheckSkillSources refreshes all remote skill sources for one owner so
+// installed skills can be compared against their latest upstream versions.
+func (c *ApiController) CheckSkillSources() {
+	if c.RequireAdmin() {
+		return
+	}
+
+	var form struct {
+		Owner string `json:"owner"`
+	}
+	if len(c.Ctx.Input.RequestBody) > 0 {
+		if err := json.Unmarshal(c.Ctx.Input.RequestBody, &form); err != nil {
+			c.ResponseError(err.Error())
+			return
+		}
+	}
+
+	results, err := agentconfig.CheckSkillSources(form.Owner)
+	if err != nil {
+		c.ResponseError(err.Error())
+		return
+	}
+	c.ResponseOk(results)
+}
+
+// UpdateAllAgentConfigSkills updates every outdated skill for one agent.
+func (c *ApiController) UpdateAllAgentConfigSkills() {
+	if c.RequireAdmin() {
+		return
+	}
+
+	var form struct {
+		Owner           string `json:"owner"`
+		AgentId         string `json:"agentId"`
+		IncludeDiverged bool   `json:"includeDiverged"`
+	}
+	if err := json.Unmarshal(c.Ctx.Input.RequestBody, &form); err != nil {
+		c.ResponseError(err.Error())
+		return
+	}
+
+	results, err := agentconfig.UpdateAllSkills(form.Owner, form.AgentId, form.IncludeDiverged)
+	if err != nil {
+		c.ResponseError(err.Error())
+		return
+	}
+	c.ResponseOk(results)
+}

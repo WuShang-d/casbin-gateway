@@ -24,6 +24,7 @@ import type {
   SkillCatalog,
   SkillInstallMode,
   SkillSource,
+  SkillSourceCheckResult,
   SkillSourceKind,
   UnmanagedSkill,
 } from "@/types";
@@ -191,4 +192,18 @@ export function getUnmanagedSkills() {
 /** Records scanned skills against their sources, so they are tracked from now on. */
 export function adoptSkills(owner: string, items: AdoptSkillItem[]) {
   return request<AgentConfigPlanItem[]>("/api/adopt-skills", "POST", {owner: owner, items: items});
+}
+
+/** Refreshes all remote skill sources for an owner to detect upstream updates. */
+export function checkSkillSources(owner: string) {
+  return request<SkillSourceCheckResult[]>("/api/check-skill-sources", "POST", {owner: owner});
+}
+
+/** Replaces every outdated skill for one agent with its source's current version. */
+export function updateAllAgentConfigSkills(owner: string, agentId: string, includeDiverged = false) {
+  return request<AgentConfigPlanItem[]>("/api/update-all-agent-config-skills", "POST", {
+    owner: owner,
+    agentId: agentId,
+    includeDiverged: includeDiverged,
+  });
 }

@@ -183,6 +183,8 @@ export default function AgentConfigsPage({account}: {account: Account}) {
   const [untrackedOpen, setUntrackedOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState("");
   const [updating, setUpdating] = React.useState("");
+  const [checkingUpdates, setCheckingUpdates] = React.useState(false);
+  const [updatingAll, setUpdatingAll] = React.useState(false);
 
   // The scan replaces every inventory, so the chosen source is re-resolved by
   // key rather than held as an object that would go stale on every refresh.
@@ -212,6 +214,8 @@ export default function AgentConfigsPage({account}: {account: Account}) {
   const items = source ? itemsOf(source, kind) : [];
   const copies = copiesOf(inventories, kind);
   const selectable = items.filter(canSelect);
+  const updatableSkills =
+    kind === "skill" ? items.filter(item => canUpdate(item) && item.update?.state === "available") : [];
   const agentNames = new Map(inventories.map(inventory => [inventory.agentId, inventory.name]));
   const allSelected = selectable.length > 0 && selected.length === selectable.length;
 
@@ -253,6 +257,79 @@ export default function AgentConfigsPage({account}: {account: Account}) {
       })
       .catch(err => Setting.showMessage("error", err.message || String(err)))
       .then(() => setUpdating(""));
+  };
+
+  const checkUpdates = () => {
+    if (!source) {
+      return;
+    }
+    setCheckingUpdates(true);
+    AgentConfigBackend.checkSkillSources(source.owner)
+      .then(res => {
+        if (res.status !== "ok") {
+          Setting.showMessage("error", res.msg || i18next.t("agentConfig:Failed to check for updates"));
+          return;
+        }
+        const results = res.data ?? [];
+        const failed = results.filter(entry => Boolean(entry.error));
+        if (results.length === 0) {
+          Setting.showMessage("info", i18next.t("agentConfig:No remote skill sources to check"));
+        } else if (failed.length > 0) {
+          Setting.showMessage(
+            "warning",
+            i18next
+              .t("agentConfig:Checked {checked} sources ({failed} failed)")
+              .replace("{checked}", String(results.length))
+              .replace("{failed}", String(failed.length)),
+          );
+        } else {
+          Setting.showMessage(
+            "success",
+            i18next
+              .t("agentConfig:Checked {count} skill sources")
+              .replace("{count}", String(results.length)),
+          );
+        }
+        refresh(true);
+      })
+      .catch(err => Setting.showMessage("error", err.message || String(err)))
+      .then(() => setCheckingUpdates(false));
+  };
+
+  const updateAllItems = () => {
+    if (!source) {
+      return;
+    }
+    setUpdatingAll(true);
+    return AgentConfigBackend.updateAllAgentConfigSkills(source.owner, source.agentId, false)
+      .then(res => {
+        if (res.status !== "ok") {
+          Setting.showMessage("error", res.msg || i18next.t("agentConfig:Failed to update"));
+          return;
+        }
+        const results = res.data ?? [];
+        const updatedCount = results.filter(entry => entry.action !== "failed").length;
+        const failedCount = results.filter(entry => entry.action === "failed").length;
+        if (failedCount > 0) {
+          Setting.showMessage(
+            "warning",
+            i18next
+              .t("agentConfig:Updated {updated} skills ({failed} failed)")
+              .replace("{updated}", String(updatedCount))
+              .replace("{failed}", String(failedCount)),
+          );
+        } else {
+          Setting.showMessage(
+            "success",
+            i18next
+              .t("agentConfig:Updated {count} skills")
+              .replace("{count}", String(updatedCount)),
+          );
+        }
+        refresh(true);
+      })
+      .catch(err => Setting.showMessage("error", err.message || String(err)))
+      .then(() => setUpdatingAll(false));
   };
 
   const columns: Column<AgentConfigItem>[] = [
@@ -513,6 +590,16 @@ export default function AgentConfigsPage({account}: {account: Account}) {
                 {i18next.t("agentConfig:Add MCP server")}
               </Button>
             ) : null}
+            {kind === "skill" && source ? (
+              <Button
+                variant="outline"
+                onClick={checkUpdates}
+                disabled={checkingUpdates || loading}
+              >
+                <RefreshCw className={cn("size-4", checkingUpdates && "animate-spin")} />
+                {i18next.t("agentConfig:Check updates")}
+              </Button>
+            ) : null}
             {kind === "skill" && inventories.length > 0 ? (
               <Button variant="outline" onClick={() => setUntrackedOpen(true)}>
                 <ScanSearch className="size-4" />
@@ -620,14 +707,40 @@ export default function AgentConfigsPage({account}: {account: Account}) {
                     : "agentConfig:No MCP servers yet",
               )}
               toolbar={
-                <Button disabled={selected.length === 0} onClick={() => setCopyOpen(true)}>
-                  <Send className="size-4" />
-                  {selected.length === 0
-                    ? i18next.t("agentConfig:Copy to other agents")
-                    : i18next
-                      .t("agentConfig:Copy {count} to other agents")
-                      .replace("{count}", String(selected.length))}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {updatableSkills.length > 0 ? (
+                    <ConfirmDialog
+                      title={i18next.t("agentConfig:Update all outdated skills?")}
+                      description={
+                        <span className="flex flex-col gap-1">
+                          <span>
+                            {i18next
+                              .t("agentConfig:Update all description")
+                              .replace("{count}", String(updatableSkills.length))}
+                          </span>
+                          <span>{i18next.t("agentConfig:Update undo hint")}</span>
+                        </span>
+                      }
+                      onConfirm={updateAllItems}
+                      disabled={updatingAll}
+                    >
+                      <Button variant="outline" disabled={updatingAll}>
+                        <ArrowDownToLine className="size-4" />
+                        {i18next
+                          .t("agentConfig:Update all ({count})")
+                          .replace("{count}", String(updatableSkills.length))}
+                      </Button>
+                    </ConfirmDialog>
+                  ) : null}
+                  <Button disabled={selected.length === 0} onClick={() => setCopyOpen(true)}>
+                    <Send className="size-4" />
+                    {selected.length === 0
+                      ? i18next.t("agentConfig:Copy to other agents")
+                      : i18next
+                        .t("agentConfig:Copy {count} to other agents")
+                        .replace("{count}", String(selected.length))}
+                  </Button>
+                </div>
               }
             />
           )}

@@ -211,6 +211,91 @@ func UpdateSkill(agentId string, owner string, name string) (*Item, error) {
 	return updated, nil
 }
 
+// SkillSourceCheckResult reports whether one remote skill source refreshed cleanly.
+type SkillSourceCheckResult struct {
+	SourceId   string `json:"sourceId"`
+	SourceName string `json:"sourceName"`
+	Skills     int    `json:"skills,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// CheckSkillSources refreshes every remote skill source for owner concurrently
+// so subsequent inventory scans detect newly available updates.
+func CheckSkillSources(owner string) ([]*SkillSourceCheckResult, error) {
+	sources, err := ListSources(owner)
+	if err != nil {
+		return nil, err
+	}
+
+	remote := make([]*SkillSource, 0, len(sources))
+	for _, source := range sources {
+		if source.Kind == SourceGithub || source.Kind == SourceArchive {
+			remote = append(remote, source)
+		}
+	}
+	if len(remote) == 0 {
+		return []*SkillSourceCheckResult{}, nil
+	}
+
+	results := make([]*SkillSourceCheckResult, len(remote))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, source := range remote {
+		wg.Add(1)
+		go func(idx int, src *SkillSource) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			res := &SkillSourceCheckResult{
+				SourceId:   src.Id,
+				SourceName: src.Name,
+			}
+			catalog, fetchErr := ReadCatalog(owner, src.Id, true)
+			if fetchErr != nil {
+				res.Error = fetchErr.Error()
+			} else if catalog != nil {
+				res.Skills = len(catalog.Skills)
+			}
+			results[idx] = res
+		}(i, source)
+	}
+	wg.Wait()
+	return results, nil
+}
+
+// UpdateAllSkills replaces every outdated skill in agentId with its source's
+// current content. Diverged skills with local edits are skipped unless
+// includeDiverged is true.
+func UpdateAllSkills(owner string, agentId string, includeDiverged bool) ([]*PlanItem, error) {
+	if _, _, err := resolve(agentId, owner, KindSkill); err != nil {
+		return nil, err
+	}
+
+	inventory := Read(agentId, owner)
+	results := []*PlanItem{}
+	for _, item := range inventory.Skills {
+		if item.ReadOnly != "" || item.Update == nil || item.Update.Source == "" {
+			continue
+		}
+		if item.Update.State != UpdateAvailable && (!includeDiverged || item.Update.State != UpdateDiverged) {
+			continue
+		}
+		plan := &PlanItem{
+			AgentId: agentId,
+			Name:    item.Name,
+			Path:    item.Path,
+			Action:  ActionOverwrite,
+		}
+		if _, err := UpdateSkill(agentId, owner, item.Name); err != nil {
+			plan.Action = ActionFailed
+			plan.Reason = err.Error()
+		}
+		results = append(results, plan)
+	}
+	return results, nil
+}
+
 // recordSkillOrigin remembers that target was copied from source, so a later
 // listing can say whether the source has moved on since. A record that cannot
 // be written costs the update badge, not the copy, so nothing is reported.
