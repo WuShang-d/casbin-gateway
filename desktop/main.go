@@ -119,10 +119,20 @@ func main() {
 		return
 	}
 
+	for _, arg := range os.Args[1:] {
+		if arg == "--tray" {
+			startInTrayFlag = true
+		}
+	}
+
 	// Clicking the shortcut of a Gateway that is already running means "show me
 	// the window": the launch goes to the tray that is there, rather than
 	// leaving another tray icon and another window behind every time.
-	if raiseRunningInstance() {
+	if startInTrayFlag {
+		if hasRunningInstance() {
+			return
+		}
+	} else if raiseRunningInstance() {
 		return
 	}
 

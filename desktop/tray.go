@@ -86,6 +86,7 @@ func onTrayReady() {
 	mStatus.Disable()
 	systray.AddSeparator()
 	mAutostart := systray.AddMenuItemCheckbox("Start at Login", "Run Casbin Gateway when you log in", autostartEnabled())
+	mLightweight := systray.AddMenuItemCheckbox("Start in Tray (Lightweight)", "Keep Gateway in the tray on startup without opening a window", lightweightEnabled())
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Quit", "Close the window and leave the tray")
 
@@ -112,8 +113,8 @@ func onTrayReady() {
 		go watchStatus(mStatus, port)
 		go providers.watch()
 		// A restart puts back the window that was open, and leaves one that
-		// was not closed.
-		if !handedOver.taken || handedOver.window {
+		// was not closed. In lightweight mode (or --tray), stay quietly in the tray.
+		if shouldOpenWindowOnStart() {
 			showWindow()
 		}
 	}()
@@ -128,6 +129,8 @@ func onTrayReady() {
 			}
 		case <-mAutostart.ClickedCh:
 			toggleAutostart(mAutostart)
+		case <-mLightweight.ClickedCh:
+			toggleLightweight(mLightweight)
 		case <-mQuit.ClickedCh:
 			quit()
 			return

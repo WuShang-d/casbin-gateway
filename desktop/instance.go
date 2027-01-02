@@ -55,6 +55,19 @@ func raiseRunningInstance() bool {
 	return askInstance(showRequest)
 }
 
+func hasRunningInstance() bool {
+	port := instancePort()
+	if port == 0 {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), instanceWait)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // instancePort is where the running tray listens, or 0 when nothing names it.
 func instancePort() int {
 	data, err := os.ReadFile(instanceMarker())
