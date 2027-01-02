@@ -21,6 +21,7 @@ import type {
   AgentConfigPlanItem,
   AgentConfigTrashEntry,
   McpTransport,
+  RegistrySkill,
   SkillCatalog,
   SkillInstallMode,
   SkillSource,
@@ -191,4 +192,11 @@ export function getUnmanagedSkills() {
 /** Records scanned skills against their sources, so they are tracked from now on. */
 export function adoptSkills(owner: string, items: AdoptSkillItem[]) {
   return request<AgentConfigPlanItem[]>("/api/adopt-skills", "POST", {owner: owner, items: items});
+}
+
+/** Searches the online skills.sh directory for community skills. */
+export function searchSkillRegistry(q: string, limit = 25) {
+  return request<RegistrySkill[]>(
+    `/api/search-skill-registry${query({q: q, limit: String(limit)})}`,
+  );
 }

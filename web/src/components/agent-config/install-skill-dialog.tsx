@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import * as React from "react";
-import {Download, Link2, RefreshCw, Search} from "lucide-react";
+import {Download, ExternalLink, Globe, Link2, Plus, RefreshCw, Search} from "lucide-react";
 import i18next from "i18next";
 
 import * as AgentConfigBackend from "@/backend/AgentConfigBackend";
@@ -36,16 +36,33 @@ import {
 } from "@/components/ui/dialog";
 import {Input} from "@/components/ui/input";
 import {Switch} from "@/components/ui/switch";
+import {Tabs, TabsList, TabsTrigger} from "@/components/ui/tabs";
 import {SimpleTooltip} from "@/components/ui/tooltip";
 import {counted, folderOf, formatBytes, sharedName} from "@/lib/agent-configs";
 import {cn} from "@/lib/utils";
 import type {
   AgentConfigInventory,
   AgentConfigPlanItem,
+  RegistrySkill,
   SkillCatalog,
   SkillInstallMode,
   SkillSource,
 } from "@/types";
+
+const directoryQuickQueries = ["react", "python", "typescript", "git", "docker", "security"];
+
+function formatInstalls(count?: number): string {
+  if (!count || count <= 0) {
+    return "";
+  }
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (count >= 1_000) {
+    return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(count);
+}
 
 /**
  * Installing skills from outside this machine: pick a source, pick what it
@@ -79,8 +96,15 @@ export function InstallSkillDialog({
   const [result, setResult] = React.useState<AgentConfigPlanItem[] | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [tab, setTab] = React.useState<"sources" | "directory">("sources");
+  const [directoryQuery, setDirectoryQuery] = React.useState("");
+  const [directoryResults, setDirectoryResults] = React.useState<RegistrySkill[]>([]);
+  const [directoryLoading, setDirectoryLoading] = React.useState(false);
+  const [directorySearched, setDirectorySearched] = React.useState(false);
+  const [addingRepo, setAddingRepo] = React.useState("");
   const sourceRequest = React.useRef(0);
   const catalogRequest = React.useRef(0);
+  const directoryRequest = React.useRef(0);
 
   // A skill is written into one account's home directory, so the agents on
   // offer are the ones reading that same home.
@@ -118,6 +142,7 @@ export function InstallSkillDialog({
 
   React.useEffect(() => {
     if (open) {
+      setTab("sources");
       setSearch("");
       setSelected([]);
       setTargets(source.skillsSupported ? [source.agentId] : []);
@@ -125,6 +150,10 @@ export function InstallSkillDialog({
       setOverwrite(false);
       setResult(null);
       setError("");
+      setDirectoryQuery("");
+      setDirectoryResults([]);
+      setDirectorySearched(false);
+      setAddingRepo("");
       loadSources();
     }
   }, [open, source.agentId, source.skillsSupported, loadSources]);
@@ -185,8 +214,69 @@ export function InstallSkillDialog({
     return () => {
       sourceRequest.current += 1;
       catalogRequest.current += 1;
+      directoryRequest.current += 1;
     };
   }, [open, readCatalog]);
+
+  const runDirectorySearch = React.useCallback((rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      setDirectoryResults([]);
+      setDirectorySearched(false);
+      return;
+    }
+    const request = ++directoryRequest.current;
+    setDirectoryLoading(true);
+    setDirectorySearched(true);
+    setError("");
+    AgentConfigBackend.searchSkillRegistry(trimmed, 25)
+      .then(res => {
+        if (request !== directoryRequest.current) {
+          return;
+        }
+        if (res.status === "ok") {
+          setDirectoryResults(res.data ?? []);
+        } else {
+          setDirectoryResults([]);
+          setError(res.msg || i18next.t("agentConfig:Failed to search the online directory"));
+        }
+      })
+      .catch(err => {
+        if (request === directoryRequest.current) {
+          setDirectoryResults([]);
+          setError(err.message || String(err));
+        }
+      })
+      .then(() => {
+        if (request === directoryRequest.current) {
+          setDirectoryLoading(false);
+        }
+      });
+  }, []);
+
+  const addFromDirectory = (entry: RegistrySkill) => {
+    if (!entry.installable || addingRepo !== "") {
+      return;
+    }
+    setAddingRepo(entry.id);
+    setError("");
+    AgentConfigBackend.addSkillSource({
+      owner: source.owner,
+      kind: "github",
+      url: entry.source,
+    })
+      .then(res => {
+        if (res.status !== "ok" || !res.data) {
+          setError(res.msg || i18next.t("agentConfig:Failed to add this source"));
+          return;
+        }
+        setTab("sources");
+        setSearch(entry.name);
+        loadSources(res.data.id);
+      })
+      .catch(err => setError(err.message || String(err)))
+      .then(() => setAddingRepo(""));
+  };
 
   // What the target agents already hold, so a skill that is already there says
   // so before it is picked rather than after the install reports a skip.
@@ -270,159 +360,275 @@ export function InstallSkillDialog({
           <DialogDescription>{i18next.t("agentConfig:Install skills hint")}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 gap-3">
-          <SkillSourcePanel
-            owner={source.owner}
-            sources={sources}
-            selectedId={sourceId}
-            onSelect={setSourceId}
-            onChanged={loadSources}
-            disabled={busy}
-          />
+        <Tabs value={tab} onValueChange={value => setTab(value as "sources" | "directory")}>
+          <TabsList>
+            <TabsTrigger value="sources">{i18next.t("agentConfig:My sources")}</TabsTrigger>
+            <TabsTrigger value="directory">
+              <Globe className="size-3.5" />
+              {i18next.t("agentConfig:Online directory")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-            <div className="flex items-center gap-2">
+        {tab === "directory" ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <form
+              className="flex items-center gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                runDirectorySearch(directoryQuery);
+              }}
+            >
               <div className="relative flex-1">
                 <Search className="text-muted-foreground absolute top-1/2 left-2 size-4 -translate-y-1/2" />
                 <Input
-                  value={search}
+                  value={directoryQuery}
                   className="h-8 pl-8"
-                  placeholder={i18next.t("agentConfig:Search by name")}
-                  onChange={event => setSearch(event.target.value)}
+                  placeholder={i18next.t("agentConfig:Search skills.sh placeholder")}
+                  onChange={event => setDirectoryQuery(event.target.value)}
                 />
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || sourceId === "" || loading || refreshing}
-                onClick={() => readCatalog(true)}
-              >
-                <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
-                {i18next.t("agentConfig:Fetch again")}
+              <Button type="submit" size="sm" disabled={directoryLoading || directoryQuery.trim() === ""}>
+                {i18next.t("general:Search")}
               </Button>
-            </div>
+            </form>
 
-            {loading ? (
-              <Loading />
-            ) : skills.length === 0 ? (
-              <p className="text-muted-foreground flex-1 py-8 text-center text-sm">
-                {sourceId === ""
-                  ? i18next.t("agentConfig:No sources yet")
-                  : i18next.t("agentConfig:This source holds no skills")}
-              </p>
-            ) : (
-              <>
-                <label className="text-muted-foreground flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    className="accent-primary size-4"
-                    checked={allSelected}
-                    onChange={() => setSelected(allSelected ? [] : skills.map(skill => skill.name))}
-                  />
-                  {i18next.t("agentConfig:Select all")}
-                  <span className="ml-auto">
-                    {counted(
-                      skills.length,
-                      "agentConfig:1 skill in this source",
-                      "agentConfig:{count} skills in this source",
-                    )}
-                  </span>
-                </label>
-
-                <div className="scrollbar-thin min-h-0 flex-1 divide-y overflow-y-auto rounded-md border">
-                  {skills.map(skill => {
-                    const holders = heldBy.get(folderOf(skill.name)) ?? [];
-                    return (
-                      <label
-                        key={skill.name}
-                        className="hover:bg-accent flex cursor-pointer items-start gap-2.5 px-3 py-2"
-                      >
-                        <input
-                          type="checkbox"
-                          className="accent-primary mt-0.5 size-4 shrink-0"
-                          checked={selected.includes(skill.name)}
-                          onChange={() => toggleOne(skill.name)}
-                        />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-medium">{folderOf(skill.name)}</span>
-                            {skill.name.includes("/") ? (
-                              <Badge variant="muted">{skill.name.slice(0, skill.name.lastIndexOf("/"))}</Badge>
-                            ) : null}
-                            {holders.length > 0 ? (
-                              <SimpleTooltip
-                                title={i18next
-                                  .t("agentConfig:Already installed in")
-                                  .replace("{agents}", holders.join(", "))}
-                              >
-                                <Badge variant="info">{i18next.t("agentConfig:Already installed")}</Badge>
-                              </SimpleTooltip>
-                            ) : null}
-                          </span>
-                          {skill.description ? (
-                            <span className="text-muted-foreground line-clamp-2 text-xs">
-                              {skill.description}
-                            </span>
-                          ) : null}
-                          <span className="text-muted-foreground text-xs">
-                            {counted(skill.files ?? 0, "agentConfig:1 file", "agentConfig:{files} files", "{files}")}
-                            {skill.bytes ? ` · ${formatBytes(skill.bytes)}` : ""}
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={i18next.t("agentConfig:Install into")} hint={i18next.t("agentConfig:Install into hint")}>
-            <TargetPicker
-              candidates={candidates}
-              kind="skill"
-              selected={targets}
-              onToggle={toggleTarget}
-              disabled={busy}
-            />
-          </Field>
-
-          <Field
-            label={i18next.t("agentConfig:How to install")}
-            hint={
-              mode === "copy"
-                ? i18next.t("agentConfig:Copy mode hint")
-                : i18next.t("agentConfig:Link mode hint")
-            }
-          >
-            <div className="flex flex-wrap gap-2">
-              {(["copy", "link"] as SkillInstallMode[]).map(option => (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground">{i18next.t("agentConfig:Try searching")}:</span>
+              {directoryQuickQueries.map(term => (
                 <button
-                  key={option}
+                  key={term}
                   type="button"
-                  disabled={busy}
-                  onClick={() => setMode(option)}
-                  className={cn(
-                    "flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
-                    mode === option ? "border-primary bg-primary/10" : "hover:bg-accent",
-                    busy && "cursor-not-allowed opacity-50",
-                  )}
+                  onClick={() => {
+                    setDirectoryQuery(term);
+                    runDirectorySearch(term);
+                  }}
+                  className="hover:bg-accent rounded border px-2 py-0.5 transition-colors"
                 >
-                  {option === "copy" ? <Download className="size-4" /> : <Link2 className="size-4" />}
-                  {option === "copy"
-                    ? i18next.t("agentConfig:Copy into the agent")
-                    : i18next.t("agentConfig:Link to Gateway's copy")}
+                  {term}
                 </button>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Switch checked={overwrite} onCheckedChange={setOverwrite} disabled={busy} />
-              <span>{i18next.t("agentConfig:Replace items that already exist")}</span>
-            </label>
-          </Field>
-        </div>
+
+            {directoryLoading ? (
+              <Loading />
+            ) : !directorySearched ? (
+              <p className="text-muted-foreground flex-1 py-8 text-center text-sm">
+                {i18next.t("agentConfig:Online directory hint")}
+              </p>
+            ) : directoryResults.length === 0 ? (
+              <p className="text-muted-foreground flex-1 py-8 text-center text-sm">
+                {i18next.t("agentConfig:No matching skills in directory")}
+              </p>
+            ) : (
+              <div className="scrollbar-thin min-h-0 flex-1 divide-y overflow-y-auto rounded-md border">
+                {directoryResults.map(entry => {
+                  const installs = formatInstalls(entry.installs);
+                  return (
+                    <div
+                      key={entry.id || `${entry.source}/${entry.name}`}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-medium">{entry.name}</span>
+                          {entry.source ? <Badge variant="muted">{entry.source}</Badge> : null}
+                          {installs ? (
+                            <span className="text-muted-foreground text-xs">
+                              {i18next
+                                .t("agentConfig:{count} installs")
+                                .replace("{count}", installs)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {entry.url ? (
+                          <Button variant="ghost" size="icon-sm" asChild>
+                            <a
+                              href={entry.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={i18next.t("agentConfig:Open on skills.sh")}
+                            >
+                              <ExternalLink className="size-4" />
+                            </a>
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!entry.installable || addingRepo !== ""}
+                          loading={addingRepo === entry.id}
+                          onClick={() => addFromDirectory(entry)}
+                        >
+                          <Plus className="size-3.5" />
+                          {i18next.t("agentConfig:Add and browse")}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex min-h-0 flex-1 gap-3">
+              <SkillSourcePanel
+                owner={source.owner}
+                sources={sources}
+                selectedId={sourceId}
+                onSelect={setSourceId}
+                onChanged={loadSources}
+                disabled={busy}
+              />
+
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="text-muted-foreground absolute top-1/2 left-2 size-4 -translate-y-1/2" />
+                    <Input
+                      value={search}
+                      className="h-8 pl-8"
+                      placeholder={i18next.t("agentConfig:Search by name")}
+                      onChange={event => setSearch(event.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || sourceId === "" || loading || refreshing}
+                    onClick={() => readCatalog(true)}
+                  >
+                    <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
+                    {i18next.t("agentConfig:Fetch again")}
+                  </Button>
+                </div>
+
+                {loading ? (
+                  <Loading />
+                ) : skills.length === 0 ? (
+                  <p className="text-muted-foreground flex-1 py-8 text-center text-sm">
+                    {sourceId === ""
+                      ? i18next.t("agentConfig:No sources yet")
+                      : i18next.t("agentConfig:This source holds no skills")}
+                  </p>
+                ) : (
+                  <>
+                    <label className="text-muted-foreground flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        className="accent-primary size-4"
+                        checked={allSelected}
+                        onChange={() => setSelected(allSelected ? [] : skills.map(skill => skill.name))}
+                      />
+                      {i18next.t("agentConfig:Select all")}
+                      <span className="ml-auto">
+                        {counted(
+                          skills.length,
+                          "agentConfig:1 skill in this source",
+                          "agentConfig:{count} skills in this source",
+                        )}
+                      </span>
+                    </label>
+
+                    <div className="scrollbar-thin min-h-0 flex-1 divide-y overflow-y-auto rounded-md border">
+                      {skills.map(skill => {
+                        const holders = heldBy.get(folderOf(skill.name)) ?? [];
+                        return (
+                          <label
+                            key={skill.name}
+                            className="hover:bg-accent flex cursor-pointer items-start gap-2.5 px-3 py-2"
+                          >
+                            <input
+                              type="checkbox"
+                              className="accent-primary mt-0.5 size-4 shrink-0"
+                              checked={selected.includes(skill.name)}
+                              onChange={() => toggleOne(skill.name)}
+                            />
+                            <span className="flex min-w-0 flex-col">
+                              <span className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-sm font-medium">{folderOf(skill.name)}</span>
+                                {skill.name.includes("/") ? (
+                                  <Badge variant="muted">{skill.name.slice(0, skill.name.lastIndexOf("/"))}</Badge>
+                                ) : null}
+                                {holders.length > 0 ? (
+                                  <SimpleTooltip
+                                    title={i18next
+                                      .t("agentConfig:Already installed in")
+                                      .replace("{agents}", holders.join(", "))}
+                                  >
+                                    <Badge variant="info">{i18next.t("agentConfig:Already installed")}</Badge>
+                                  </SimpleTooltip>
+                                ) : null}
+                              </span>
+                              {skill.description ? (
+                                <span className="text-muted-foreground line-clamp-2 text-xs">
+                                  {skill.description}
+                                </span>
+                              ) : null}
+                              <span className="text-muted-foreground text-xs">
+                                {counted(skill.files ?? 0, "agentConfig:1 file", "agentConfig:{files} files", "{files}")}
+                                {skill.bytes ? ` · ${formatBytes(skill.bytes)}` : ""}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={i18next.t("agentConfig:Install into")} hint={i18next.t("agentConfig:Install into hint")}>
+                <TargetPicker
+                  candidates={candidates}
+                  kind="skill"
+                  selected={targets}
+                  onToggle={toggleTarget}
+                  disabled={busy}
+                />
+              </Field>
+
+              <Field
+                label={i18next.t("agentConfig:How to install")}
+                hint={
+                  mode === "copy"
+                    ? i18next.t("agentConfig:Copy mode hint")
+                    : i18next.t("agentConfig:Link mode hint")
+                }
+              >
+                <div className="flex flex-wrap gap-2">
+                  {(["copy", "link"] as SkillInstallMode[]).map(option => (
+                    <button
+                      key={option}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setMode(option)}
+                      className={cn(
+                        "flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors",
+                        mode === option ? "border-primary bg-primary/10" : "hover:bg-accent",
+                        busy && "cursor-not-allowed opacity-50",
+                      )}
+                    >
+                      {option === "copy" ? <Download className="size-4" /> : <Link2 className="size-4" />}
+                      {option === "copy"
+                        ? i18next.t("agentConfig:Copy into the agent")
+                        : i18next.t("agentConfig:Link to Gateway's copy")}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <Switch checked={overwrite} onCheckedChange={setOverwrite} disabled={busy} />
+                  <span>{i18next.t("agentConfig:Replace items that already exist")}</span>
+                </label>
+              </Field>
+            </div>
+          </>
+        )}
 
         {error ? <MessageAlert description={error} /> : null}
 
@@ -450,16 +656,18 @@ export function InstallSkillDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {i18next.t("general:Close")}
           </Button>
-          <Button
-            onClick={install}
-            loading={busy}
-            disabled={!ready || busy || selected.length === 0 || targets.length === 0}
-          >
-            {mode === "link" ? <Link2 className="size-4" /> : <Download className="size-4" />}
-            {selected.length === 0
-              ? i18next.t("agentConfig:Install skills")
-              : counted(selected.length, "agentConfig:Install 1 skill", "agentConfig:Install {count} skills")}
-          </Button>
+          {tab === "sources" ? (
+            <Button
+              onClick={install}
+              loading={busy}
+              disabled={!ready || busy || selected.length === 0 || targets.length === 0}
+            >
+              {mode === "link" ? <Link2 className="size-4" /> : <Download className="size-4" />}
+              {selected.length === 0
+                ? i18next.t("agentConfig:Install skills")
+                : counted(selected.length, "agentConfig:Install 1 skill", "agentConfig:Install {count} skills")}
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

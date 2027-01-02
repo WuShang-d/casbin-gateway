@@ -1656,6 +1656,16 @@ export interface SkillCatalog {
   skills: SkillCatalogItem[];
 }
 
+export interface RegistrySkill {
+  id: string;
+  skillId: string;
+  name: string;
+  source: string;
+  installs?: number;
+  url?: string;
+  installable: boolean;
+}
+
 /** Where an untracked skill appears to have come from. */
 export interface SkillMatch {
   sourceId: string;

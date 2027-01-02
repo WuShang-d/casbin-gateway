@@ -211,3 +211,18 @@ func (c *ApiController) AdoptSkills() {
 	}
 	c.ResponseOk(result)
 }
+
+// SearchSkillRegistry queries the online skills.sh directory for community skills.
+func (c *ApiController) SearchSkillRegistry() {
+	if c.RequireAdmin() {
+		return
+	}
+
+	limit, _ := c.GetInt("limit", 25)
+	results, err := agentconfig.SearchSkillRegistry(c.GetString("q"), limit)
+	if err != nil {
+		c.ResponseError(err.Error())
+		return
+	}
+	c.ResponseOk(results)
+}
