@@ -125,6 +125,7 @@ func newOpencodeSession(id, directory, title string, created, updated int64, pat
 	return Session{
 		Agent:      opencodeAgent,
 		SessionKey: id,
+		ResumeId:   opencodeResumeId(id),
 		Title:      trimTitle(title),
 		Cwd:        directory,
 		Path:       path,
@@ -132,6 +133,19 @@ func newOpencodeSession(id, directory, title string, created, updated int64, pat
 		LastTime:   opencodeTime(updated),
 		Historical: true,
 	}
+}
+
+func opencodeResumeId(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) < 8 || len(id) > 128 {
+		return ""
+	}
+	for _, r := range id {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+			return ""
+		}
+	}
+	return id
 }
 
 type opencodeCounts struct {

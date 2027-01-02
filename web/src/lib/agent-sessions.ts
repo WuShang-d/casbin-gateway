@@ -14,20 +14,23 @@
 
 import type {AgentSession} from "@/types";
 
-// The backend only reports a resumeId that is a UUID, so it is safe to paste
-// into a shell; the check here keeps it that way if that ever changes.
+// The backend only reports validated session IDs safe to paste into a shell;
+// the checks here keep it that way if that ever changes.
 const uuid = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const opencodeId = /^[a-zA-Z0-9_-]{8,128}$/;
 
 export function sessionResumeCommand({agent, resumeId}: AgentSession): string {
-  if (!resumeId || !uuid.test(resumeId)) {
+  if (!resumeId) {
     return "";
   }
 
   switch (agent) {
   case "claude-code":
-    return `claude --resume ${resumeId}`;
+    return uuid.test(resumeId) ? `claude --resume ${resumeId}` : "";
   case "codex-cli":
-    return `codex resume ${resumeId}`;
+    return uuid.test(resumeId) ? `codex resume ${resumeId}` : "";
+  case "opencode":
+    return opencodeId.test(resumeId) ? `opencode -s ${resumeId}` : "";
   default:
     return "";
   }
