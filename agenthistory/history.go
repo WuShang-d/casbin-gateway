@@ -103,6 +103,7 @@ var transcriptDirs = []struct {
 	// further down, which is where the walk finds them.
 	{agent: "gemini-cli", parts: []string{".gemini", "tmp"}},
 	{agent: "qwen-code", parts: []string{".qwen", "tmp"}},
+	{agent: "qwen-code", parts: []string{".qwen", "projects"}},
 	{agent: "openclaw", parts: []string{".openclaw", "agents"}},
 	// Claude Desktop writes one directory per Cowork session, named by the
 	// session id, with the transcript inside it under a fixed name.
@@ -475,6 +476,8 @@ func parse(agent string, file transcript, keyOf func(string) string) (Session, b
 		}
 	case codexCliAgent:
 		session.ResumeId = codexResumeId
+	case "gemini-cli", "qwen-code":
+		session.ResumeId = resumableId(session.SessionKey)
 	}
 	session.Usage = usage.buckets(dayOf(session.LastTime))
 	return session, true

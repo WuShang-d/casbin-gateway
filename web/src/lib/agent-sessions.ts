@@ -28,6 +28,10 @@ export function sessionResumeCommand({agent, resumeId}: AgentSession): string {
     return `claude --resume ${resumeId}`;
   case "codex-cli":
     return `codex resume ${resumeId}`;
+  case "gemini-cli":
+    return `gemini --resume ${resumeId}`;
+  case "qwen-code":
+    return `qwen --resume ${resumeId}`;
   default:
     return "";
   }
